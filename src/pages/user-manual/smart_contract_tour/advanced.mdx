@@ -7,16 +7,17 @@ This section contains a few selected, advanced use cases of OpShin.
 OpShin provides several flags that enable, control or disable optimizations.
 Concretely the following flags are available (visible when calling `opshin --help`):
 
-| Flag | Description |
-|------|-------------|
-| `-fcompress-patterns` |  Enables the compression of re-occurring code patterns. Can reduce memory and CPU steps but increases the size of the compiled contract. |
-|`-fiterative-unfold-patterns`| Enables iterative unfolding of patterns. Improves application of pattern optimization but is very slow. |
-|`-fconstant-index-access-list` |  Replace index accesses with constant parameters with optimized constant accesses. Reduces memory and CPU steps but increases the size of the compiled contract. |
-|`-fconstant-folding`, `--cf` | Enables experimental constant folding, including propagation and code execution. See below for a detailed explanation. |
-|`-fremove-dead-code`|    Removes dead code and variables from the contract. |
-|`-ffast-access-skip FAST_ACCESS_SKIP`| How many steps to skip for fast list index access, default None means no steps are skipped (useful if long lists are common). |
-| `-fdeduplicate` | Removes duplicated parts of the AST from the lowest level program representation, the UPLC level. This can slightly increase execution cost at a significant reduction of size |
-| `-fremove-traces` | Removes all error messages, print statements and other traces from the program. As OpShin usually prints extensive debug information, this significantly reduces contract size, but makes debugging much harder. |
+| Flag                                  | Description                                                                                                                                                                                                      |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-fcompress-patterns`                 | Enables the compression of re-occurring code patterns. Can reduce memory and CPU steps but increases the size of the compiled contract.                                                                          |
+| `-fiterative-unfold-patterns`         | Enables iterative unfolding of patterns. Improves application of pattern optimization but is very slow.                                                                                                          |
+| `-fconstant-index-access-list`        | Replace index accesses with constant parameters with optimized constant accesses. Reduces memory and CPU steps but increases the size of the compiled contract.                                                  |
+| `-fconstant-folding`, `--cf`          | Enables experimental constant folding, including propagation and code execution. See below for a detailed explanation.                                                                                           |
+| `-fremove-dead-code`                  | Removes dead code and variables from the contract.                                                                                                                                                               |
+| `-ffast-access-skip FAST_ACCESS_SKIP` | How many steps to skip for fast list index access, default None means no steps are skipped (useful if long lists are common).                                                                                    |
+| `-foptimize-selective-narrowing`      | Caches repeatedly used values after an `isinstance` check. Enabled at optimization level 1 and above. See below for controlling its cost estimates.                                                              |
+| `-fdeduplicate`                       | Removes duplicated parts of the AST from the lowest level program representation, the UPLC level. This can slightly increase execution cost at a significant reduction of size                                   |
+| `-fremove-traces`                     | Removes all error messages, print statements and other traces from the program. As OpShin usually prints extensive debug information, this significantly reduces contract size, but makes debugging much harder. |
 
 ### Optimization Levels
 
@@ -32,20 +33,57 @@ However, these messages are quite useful in practice and thus level 3 should not
 The following optimizations are enabled by each optimization level (where each optimization level contains all optimizations of the lower optimizations):
 
 - `O0`: None
-- `O1`: 
-    - `-fcompress-patterns`
-    - `-fconstant-index-access-list`
-    - `-fremove-dead-code`
+- `O1`:
+  - `-fcompress-patterns`
+  - `-fconstant-index-access-list`
+  - `-fremove-dead-code`
+  - `-foptimize-selective-narrowing`
 - `O2`:
-    - `-fconstant-folding`
-    - `-ffast-access-skip 5`
+  - `-fconstant-folding`
+  - `-ffast-access-skip 5`
 - `O3`:
-    - `-fiterative-unfold-patterns`
-    - `-fdeduplicate`
-    - `-fremove-traces`
+  - `-fiterative-unfold-patterns`
+  - `-fdeduplicate`
+  - `-fremove-traces`
 
 Flags can be overridden by passing them specifically after specifying an optimization level, e.g., `opshin build ... -O2 -ffast-access-skip 2`.
 
+### Selective Narrowing Cost Hints
+
+Values in a `Union` or `Anything` are stored as Plutus `Data`. After an
+`isinstance` check, OpShin may convert an `int`, `bytes`, or `List` value to its
+builtin representation once and reuse it. This is called selective narrowing
+and is enabled by `-foptimize-selective-narrowing` at optimization level 1 and
+above.
+
+The compiler only applies this optimization when it estimates that the saved
+conversions outweigh the added bookkeeping. By default, it assumes that each
+branch of an `if` is equally likely and that each loop body executes once. You
+can provide more representative estimates in comments on the corresponding
+statement headers:
+
+```python
+if datum_is_common:  # opshin: branch-probability=0.9
+    ...
+
+for item in items:  # opshin: iterations=10
+    ...
+
+while condition:  # opshin: iterations=3.5
+    ...
+```
+
+`branch-probability` is the probability that the `if` condition is true and
+must be between `0` and `1`. The probability of the `else` branch is therefore
+one minus this value. `iterations` is the expected number of loop-body
+executions and must be non-negative. Fractional estimates are allowed for both
+hints.
+
+These hints affect compilation cost decisions, not contract behavior. They are
+estimates across the expected workload: an individual execution can still cost
+more after optimization, especially when it takes an uncommon branch or runs a
+loop fewer times than estimated. Benchmark the compiled contract with
+representative inputs when execution budgets are tight.
 
 ### Constant Folding
 
@@ -85,7 +123,7 @@ Multi-Purpose contracts are special contracts that can act for different purpose
 By default in PlutusV3, all contracts can act as multi-purpose contracts.
 
 When building a transaction that executes your smart contract,
-you need to explicitly add your contract for each minting, spending etc invocation in your final transaction. The contract will be called several times during the transaction, with different parameters in Datum, Redeemer and Purpose, depending on your configuration. 
+you need to explicitly add your contract for each minting, spending etc invocation in your final transaction. The contract will be called several times during the transaction, with different parameters in Datum, Redeemer and Purpose, depending on your configuration.
 
 ### Checking the integrity of objects
 
